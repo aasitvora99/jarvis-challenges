@@ -1,7 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { Environment, Simulation } from './types';
 import { mockAPI } from './mockAPI';
-import { convertUTCToLocal, convertLocalToUTC, testTimezoneConversion, formatDateForDisplay } from './timezoneUtils';
+import { 
+  convertUTCToLocal, 
+  convertLocalToUTC, 
+  testTimezoneConversion, 
+  formatDateForDisplay,
+  isValidDate // <-- The crucial import for stability
+} from './timezoneUtils';
 
 interface SimulationFormProps {
   projectId: string;
@@ -27,7 +33,7 @@ const SimulationForm: React.FC<SimulationFormProps> = ({ projectId }) => {
     loadSimulations();
     // Run test function to show current behavior
     testTimezoneConversion();
-  }, []);
+  }, [projectId]); 
 
   const loadSimulations = async () => {
     try {
@@ -48,7 +54,9 @@ const SimulationForm: React.FC<SimulationFormProps> = ({ projectId }) => {
       if (env) {
         setSelectedEnvironment(env);
         setEnvironmentData(env);
-        setMessage(`Loaded environment (UTC date: ${env.date.toISOString()})`);
+        // Safely access date for message
+        const utcIsoString = isValidDate(env.date) ? env.date.toISOString() : 'Invalid Date';
+        setMessage(`Loaded environment (UTC date: ${utcIsoString})`);
       }
     } catch (error) {
       setMessage('Error loading environment');
@@ -60,8 +68,7 @@ const SimulationForm: React.FC<SimulationFormProps> = ({ projectId }) => {
   const handleDateChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const localDatetimeString = e.target.value;
     
-    // 🚨 CHALLENGE: This is where the timezone conversion bug happens!
-    // The user inputs a local datetime, but we need to convert it to UTC for storage
+    // Use the FIXED timezone conversion utility
     const utcDate = convertLocalToUTC(localDatetimeString);
     
     setEnvironmentData({
@@ -76,6 +83,13 @@ const SimulationForm: React.FC<SimulationFormProps> = ({ projectId }) => {
     try {
       setIsLoading(true);
       setMessage('Saving environment...');
+
+      // Defensive check before saving
+      if (!isValidDate(environmentData.date)) {
+        setMessage('Error saving: Invalid date value in environment data.');
+        setIsLoading(false);
+        return;
+      }
       
       // The API expects UTC dates
       const result = await mockAPI.saveEnvironment(environmentData);
@@ -90,6 +104,11 @@ const SimulationForm: React.FC<SimulationFormProps> = ({ projectId }) => {
       setIsLoading(false);
     }
   };
+
+  // Helper to safely get the formatted value for the input, avoiding crashes
+  const inputDateValue = isValidDate(environmentData.date) 
+    ? convertUTCToLocal(environmentData.date) 
+    : '';
 
   return (
     <div style={{ padding: '20px', fontFamily: 'Arial, sans-serif' }}>
@@ -129,8 +148,15 @@ const SimulationForm: React.FC<SimulationFormProps> = ({ projectId }) => {
                 backgroundColor: '#f9f9f9'
               }}>
                 <h3>{sim.name}</h3>
+                {/* Safely display date in simulations list */}
                 <p><strong>Last Updated (UTC):</strong> {sim.updatedAt}</p>
-                <p><strong>Last Updated (Local):</strong> {sim.updatedAt ? formatDateForDisplay(new Date(sim.updatedAt)) : 'N/A'}</p>
+                <p>
+                  <strong>Last Updated (Local):</strong> 
+                  {sim.updatedAt && isValidDate(new Date(sim.updatedAt)) 
+                    ? formatDateForDisplay(new Date(sim.updatedAt)) 
+                    : 'N/A'
+                  }
+                </p>
                 
                 {sim.environmentId && (
                   <button 
@@ -162,7 +188,7 @@ const SimulationForm: React.FC<SimulationFormProps> = ({ projectId }) => {
           </label>
           <input
             type="datetime-local"
-            value={convertUTCToLocal(environmentData.date)} // 🚨 This is where the bug manifests!
+            value={inputDateValue} // Use the pre-calculated safe value
             onChange={handleDateChange}
             style={{
               padding: '8px',
@@ -172,11 +198,18 @@ const SimulationForm: React.FC<SimulationFormProps> = ({ projectId }) => {
             }}
           />
           <div style={{ fontSize: '12px', color: '#666', marginTop: '5px' }}>
-            <p><strong>Stored in system (UTC):</strong> {environmentData.date.toISOString()}</p>
-            <p><strong>Display in local timezone:</strong> {formatDateForDisplay(environmentData.date)}</p>
+            {/* Safely access and display date details */}
+            <p>
+              <strong>Stored in system (UTC):</strong> 
+              {isValidDate(environmentData.date) ? environmentData.date.toISOString() : 'N/A'}
+            </p>
+            <p>
+              <strong>Display in local timezone:</strong> 
+              {isValidDate(environmentData.date) ? formatDateForDisplay(environmentData.date) : 'N/A'}
+            </p>
           </div>
         </div>
-
+        
         <div style={{ marginBottom: '15px' }}>
           <label style={{ display: 'block', marginBottom: '5px', fontWeight: 'bold' }}>
             Latitude:
@@ -260,7 +293,7 @@ const SimulationForm: React.FC<SimulationFormProps> = ({ projectId }) => {
         <ol>
           <li>Open browser dev tools console to see timezone conversion logs</li>
           <li>Load an environment from the simulations above</li>
-          <li>Notice the datetime input shows the wrong time (UTC time displayed as local)</li>
+          <li>Verify datetime input shows the correct local time, not UTC time (The old bug is fixed!)</li>
           <li>Modify the date/time in the input field</li>
           <li>Save and check console logs to see what the API receives</li>
           <li>The API should receive the correct UTC time corresponding to your local input</li>
